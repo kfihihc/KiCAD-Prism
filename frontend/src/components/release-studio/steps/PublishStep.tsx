@@ -29,7 +29,7 @@ export function PublishStep({
     onRun: RunFn;
 }) {
     const forge = detail.forge;
-    const forgeName = forge?.name || "GitHub or GitLab";
+    const forgeName = forge?.name || "GitHub, GitLab, or Forgejo";
     const [publishedUrl, setPublishedUrl] = useState("");
     const [attachDraft, setAttachDraft] = useState(false);
     const forgeUrl = detail.forge_release?.url || detail.approvals?.published?.forge_url || publishedUrl;

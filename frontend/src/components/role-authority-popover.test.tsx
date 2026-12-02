@@ -18,7 +18,7 @@ describe("RoleAuthorityPopover", () => {
     expect(within(matrix).getByLabelText("Inspect Release Studio: QA is allowed")).toBeInTheDocument();
     expect(within(matrix).getByLabelText("Start a project release build: QA is not allowed")).toBeInTheDocument();
     expect(within(matrix).getByLabelText("Approve a project release: QA is allowed")).toBeInTheDocument();
-    expect(within(matrix).getByLabelText("Publish to GitHub or GitLab: QA is allowed")).toBeInTheDocument();
+    expect(within(matrix).getByLabelText("Publish to GitHub, GitLab, or Forgejo: QA is allowed")).toBeInTheDocument();
     expect(within(matrix).getByLabelText("Edit component library: QA is not allowed")).toBeInTheDocument();
   });
 

@@ -20,6 +20,35 @@ class ForgeHostRegistryTests(unittest.TestCase):
         self.assertEqual(host.api_root, "https://git.acme.test/api/v4")
         self.assertEqual(host.token_name, "GITLAB_TOKEN")
 
+    def test_extra_forgejo_host_is_registered(self) -> None:
+        host = resolve_forge_host(
+            "git.nuphyio.com",
+            "git.acme.test=gitlab,git.nuphyio.com=forgejo",
+        )
+        self.assertIsNotNone(host)
+        self.assertEqual(host.kind, "forgejo")
+        self.assertEqual(host.display_name, "Forgejo")
+        self.assertEqual(host.api_root, "https://git.nuphyio.com/api/v1")
+        self.assertEqual(host.token_name, "FORGEJO_TOKEN")
+
+    def test_structured_forgejo_host_supports_custom_api_root_and_token(self) -> None:
+        hosts = parse_forge_hosts(
+            json.dumps(
+                [
+                    {
+                        "host": "git.nuphyio.com",
+                        "kind": "forgejo",
+                        "api_root": "https://gateway.nuphyio.com/forgejo/api/v1/",
+                        "token_name": "NUPHY_FORGEJO_TOKEN",
+                    }
+                ]
+            )
+        )
+        self.assertEqual(hosts["git.nuphyio.com"].kind, "forgejo")
+        self.assertEqual(hosts["git.nuphyio.com"].display_name, "Forgejo")
+        self.assertEqual(hosts["git.nuphyio.com"].api_root, "https://gateway.nuphyio.com/forgejo/api/v1")
+        self.assertEqual(hosts["git.nuphyio.com"].token_name, "NUPHY_FORGEJO_TOKEN")
+
     def test_structured_hosts_support_distinct_tokens_and_api_prefixes(self) -> None:
         hosts = parse_forge_hosts(
             json.dumps(
@@ -61,8 +90,9 @@ class ForgeHostRegistryTests(unittest.TestCase):
         self.assertIsNotNone(host)
         self.assertEqual(host.api_root, "https://api-gateway.acme.test/gitlab/api/v4")
 
-    def test_substring_gitlab_is_not_enough(self) -> None:
+    def test_substring_gitlab_or_forgejo_is_not_enough(self) -> None:
         self.assertIsNone(resolve_forge_host("notgitlab.example.com", ""))
+        self.assertIsNone(resolve_forge_host("notforgejo.example.com", ""))
 
     def test_invalid_entries_fail_closed(self) -> None:
         with self.assertRaisesRegex(ForgeHostConfigError, "host=gitlab"):
@@ -71,6 +101,8 @@ class ForgeHostRegistryTests(unittest.TestCase):
             parse_forge_hosts("git.acme.test=github")
         with self.assertRaisesRegex(ForgeHostConfigError, "cannot redefine"):
             parse_forge_hosts("gitlab.com=gitlab")
+        with self.assertRaisesRegex(ForgeHostConfigError, "cannot redefine"):
+            parse_forge_hosts("github.com=forgejo")
         with self.assertRaisesRegex(ForgeHostConfigError, "bare hostnames"):
             parse_forge_hosts("https://git.acme.test=gitlab")
 

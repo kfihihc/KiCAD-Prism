@@ -120,6 +120,7 @@ services:
       # GitHub Token for private repository access and Release publishing (optional)
       - GITHUB_TOKEN=${GITHUB_TOKEN:-}
       - GITLAB_TOKEN=${GITLAB_TOKEN:-}
+      - FORGEJO_TOKEN=${FORGEJO_TOKEN:-}
       # Custom token_name variables in PRISM_FORGE_HOSTS arrive through env_file.
       - PRISM_FORGE_HOSTS=${PRISM_FORGE_HOSTS:-}
       - PRISM_DATABASE_URL=${PRISM_DATABASE_URL:-postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-kicad-prism-local}@postgres:5432/${POSTGRES_DB:-kicad_prism}}

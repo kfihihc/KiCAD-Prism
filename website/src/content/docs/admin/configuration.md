@@ -456,8 +456,9 @@ The last five are for running Prism outside Docker. The image sets them.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `GITHUB_TOKEN` | empty | Token for publishing Releases to `github.com`. Needs `contents:write`. Also used for GitHub clones; see [Git and project import](#git-and-project-import). |
-| `GITLAB_TOKEN` | empty | Token for publishing Releases to `gitlab.com` and to hosts listed in `PRISM_FORGE_HOSTS` without their own token. Needs the `api` scope. |
-| `PRISM_FORGE_HOSTS` | empty | Self-managed GitLab hosts Release Studio may publish to. See below. |
+| `GITLAB_TOKEN` | empty | Token for publishing Releases to `gitlab.com` and to GitLab hosts listed in `PRISM_FORGE_HOSTS` without their own token. Needs the `api` scope. |
+| `FORGEJO_TOKEN` | empty | Token for publishing Releases to Forgejo hosts listed in `PRISM_FORGE_HOSTS` without their own token. Needs `write:repository` scope. |
+| `PRISM_FORGE_HOSTS` | empty | Self-managed GitLab and Forgejo hosts Release Studio may publish to. See below. |
 | `PRISM_CAIRO_LIBRARY_DIR` | empty | macOS only, outside Docker: the directory holding `libcairo.2.dylib` for PDF pages. |
 
 Release Studio also uses these tokens to check whether a tag already exists and
@@ -465,25 +466,27 @@ to list earlier Releases on the cover. Without a token, publishing is refused
 and the cover lists only the current release. The workspace SSH key can clone
 but cannot publish. The tokens belong to the workspace, not to each user.
 
-`github.com` and `gitlab.com` are always known. List other GitLab hosts in
-`PRISM_FORGE_HOSTS` by exact host name; a name that merely contains `gitlab` is
-not treated as GitLab. The short form uses `GITLAB_TOKEN` for every host:
+`github.com` and `gitlab.com` are always known. List self-managed GitLab and
+Forgejo hosts in `PRISM_FORGE_HOSTS` by exact host name; Prism never infers a
+host's forge kind from its name. The short form uses `GITLAB_TOKEN` for
+`gitlab` hosts and `FORGEJO_TOKEN` for `forgejo` hosts:
 
 ```env
-PRISM_FORGE_HOSTS=git.acme.example=gitlab,git.other.example=gitlab
+PRISM_FORGE_HOSTS=git.acme.example=gitlab,forgejo.acme.example=forgejo
 ```
 
 The JSON form gives each host its own API root and token. `token_name` names
 another variable in the same environment file that holds the token:
 
 ```env
-PRISM_FORGE_HOSTS='[{"host":"git-a.acme.example","kind":"gitlab","api_root":"https://git-a.acme.example/api/v4","token_name":"ACME_GITLAB_A_TOKEN"}]'
+PRISM_FORGE_HOSTS='[{"host":"git-a.acme.example","kind":"gitlab","api_root":"https://git-a.acme.example/api/v4","token_name":"ACME_GITLAB_A_TOKEN"},{"host":"forgejo.acme.example","kind":"forgejo","api_root":"https://forgejo.acme.example/api/v1","token_name":"ACME_FORGEJO_TOKEN"}]'
 ACME_GITLAB_A_TOKEN=<token with api scope>
+ACME_FORGEJO_TOKEN=<token with write:repository scope>
 ```
 
-Each entry needs `kind` `gitlab`, an `https://` `api_root` without credentials,
-query or fragment, and a valid variable name in `token_name`. Prism does not
-follow redirects while it sends a token.
+Each entry needs `kind` `gitlab` or `forgejo`, an `https://` `api_root`
+without credentials, query or fragment, and a valid variable name in
+`token_name`. Prism does not follow redirects while it sends a token.
 
 ## Comments
 

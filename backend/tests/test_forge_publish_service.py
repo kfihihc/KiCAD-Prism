@@ -1,4 +1,4 @@
-"""Unit tests for GitHub/GitLab Release publishing."""
+"""Unit tests for GitHub/GitLab/Forgejo Release publishing."""
 
 from __future__ import annotations
 
@@ -62,12 +62,36 @@ class ForgeDescribeTests(unittest.TestCase):
     def test_unsupported_host_explains_the_limit(self) -> None:
         target = forge.describe_forge("https://bitbucket.org/org/board.git")
         self.assertEqual(target.kind, "unsupported")
-        self.assertIn("GitHub and GitLab", target.token_hint)
+        self.assertIn("GitHub, GitLab, and Forgejo", target.token_hint)
 
-    def test_a_hostname_that_contains_gitlab_is_not_auto_enabled(self) -> None:
+    def test_a_hostname_that_contains_gitlab_or_forgejo_is_not_auto_enabled(self) -> None:
         with patch.object(forge.settings, "PRISM_FORGE_HOSTS", ""):
-            target = forge.describe_forge("https://notgitlab.example.com/org/board.git")
-        self.assertEqual(target.kind, "unsupported")
+            gl_target = forge.describe_forge("https://notgitlab.example.com/org/board.git")
+            fj_target = forge.describe_forge("https://notforgejo.example.com/org/board.git")
+        self.assertEqual(gl_target.kind, "unsupported")
+        self.assertEqual(fj_target.kind, "unsupported")
+
+    def test_configured_self_hosted_forgejo_resolves(self) -> None:
+        with (
+            patch.object(forge.settings, "PRISM_FORGE_HOSTS", "git.acme.test=forgejo"),
+            patch.object(forge.settings, "FORGEJO_TOKEN", ""),
+        ):
+            missing = forge.describe_forge("https://git.acme.test/org/board.git")
+        self.assertEqual(missing.kind, "forgejo")
+        self.assertEqual(missing.name, "Forgejo")
+        self.assertEqual(missing.api_root, "https://git.acme.test/api/v1")
+        self.assertFalse(missing.token_configured)
+        self.assertIn("FORGEJO_TOKEN", missing.token_hint)
+        self.assertIn("write:repository", missing.token_hint)
+
+        with (
+            patch.object(forge.settings, "PRISM_FORGE_HOSTS", "git.acme.test=forgejo"),
+            patch.object(forge.settings, "FORGEJO_TOKEN", "fjpat-example"),
+        ):
+            ready = forge.describe_forge("https://git.acme.test/org/board.git")
+        self.assertTrue(ready.token_configured)
+        self.assertNotIn("fjpat-example", repr(ready))
+        self.assertNotIn("fjpat-example", str(ready.to_dict()))
 
     def test_configured_self_hosted_gitlab_resolves(self) -> None:
         with (
@@ -450,14 +474,178 @@ class ForgePublishTests(unittest.TestCase):
         )
         self.assertNotIn("secret-token-tail", detail)
 
-    def test_error_detail_redacts_bare_bearer_tokens(self) -> None:
-        detail = forge._error_detail(
+    def test_error_detail_redacts_bare_bearer_and_token_credentials(self) -> None:
+        bearer_detail = forge._error_detail(
             _Response(500, None, text="upstream echoed ghp-secret"),
             sensitive_values=forge._sensitive_header_values(
                 {"Authorization": "Bearer ghp-secret"}
             ),
         )
-        self.assertNotIn("ghp-secret", detail)
+        self.assertNotIn("ghp-secret", bearer_detail)
+        token_detail = forge._error_detail(
+            _Response(500, None, text="upstream echoed fjpat-secret"),
+            sensitive_values=forge._sensitive_header_values(
+                {"Authorization": "token fjpat-secret"}
+            ),
+        )
+        self.assertNotIn("fjpat-secret", token_detail)
+
+    def test_forgejo_creates_a_release_and_uploads_multipart_assets(self) -> None:
+        calls: list[dict] = []
+
+        def request(method, url, **kwargs):  # noqa: ANN001
+            calls.append(
+                {
+                    "method": method,
+                    "url": url,
+                    "headers": kwargs.get("headers"),
+                    "json": kwargs.get("json"),
+                    "params": kwargs.get("params"),
+                    "files": kwargs.get("files"),
+                }
+            )
+            if method == "POST" and url.endswith("/releases"):
+                return _Response(
+                    201,
+                    {
+                        "id": 91,
+                        "html_url": "https://git.acme.test/org/board/releases/tag/v1.2.0",
+                    },
+                )
+            return _Response(201, {"id": 501})
+
+        with (
+            patch.object(forge.settings, "PRISM_FORGE_HOSTS", "git.acme.test=forgejo"),
+            patch.object(forge.settings, "FORGEJO_TOKEN", "fjpat-example"),
+            patch.object(forge.requests, "request", side_effect=request),
+        ):
+            published = forge.publish_release(
+                repo_url="https://git.acme.test/org/board.git",
+                commit_sha="c" * 40,
+                tag="v1.2.0",
+                title="Ignored Title",
+                notes="Forgejo notes",
+                zip_bytes=b"zip-bytes",
+                filename="board-v1.2.0.zip",
+                extra_assets=[("board-v1.2.0-jlcpcb-upload.zip", b"pack-bytes")],
+            )
+        self.assertEqual(published, {
+            "url": "https://git.acme.test/org/board/releases/tag/v1.2.0",
+            "tag": "v1.2.0",
+            "forge": "forgejo",
+        })
+        self.assertEqual(calls[0]["method"], "POST")
+        self.assertEqual(calls[0]["url"], "https://git.acme.test/api/v1/repos/org/board/releases")
+        self.assertEqual(calls[0]["headers"]["Authorization"], "token fjpat-example")
+        self.assertEqual(calls[0]["json"]["tag_name"], "v1.2.0")
+        self.assertEqual(calls[0]["json"]["name"], "v1.2.0")
+        self.assertEqual(calls[0]["json"]["target_commitish"], "c" * 40)
+        self.assertEqual(calls[0]["json"]["body"], "Forgejo notes")
+        self.assertEqual(calls[1]["url"], "https://git.acme.test/api/v1/repos/org/board/releases/91/assets")
+        self.assertEqual(calls[1]["params"], {"name": "board-v1.2.0.zip"})
+        self.assertEqual(calls[1]["files"]["attachment"], ("board-v1.2.0.zip", b"zip-bytes", "application/zip"))
+        self.assertEqual(calls[2]["params"], {"name": "board-v1.2.0-jlcpcb-upload.zip"})
+        self.assertEqual(
+            calls[2]["files"]["attachment"],
+            ("board-v1.2.0-jlcpcb-upload.zip", b"pack-bytes", "application/zip"),
+        )
+
+    def test_forgejo_failed_asset_upload_removes_release_and_only_new_tag(self) -> None:
+        for new_tag in (False, True):
+            calls: list[tuple[str, str]] = []
+
+            def request(method, url, **_kwargs):  # noqa: ANN001
+                calls.append((method, url))
+                if method == "POST" and url.endswith("/releases"):
+                    return _Response(201, {"id": 77})
+                if method == "POST" and "/assets" in url:
+                    return _Response(502, {"message": "storage failed"})
+                return _Response(204, {})
+
+            with (
+                patch.object(forge.settings, "PRISM_FORGE_HOSTS", "git.acme.test=forgejo"),
+                patch.object(forge.settings, "FORGEJO_TOKEN", "fjpat-example"),
+                patch.object(forge.requests, "request", side_effect=request),
+            ):
+                with self.assertRaises(forge.ForgePublishError) as caught:
+                    forge.publish_release(
+                        repo_url="https://git.acme.test/org/board.git",
+                        commit_sha="c" * 40,
+                        tag="v1.2.0",
+                        title="Board",
+                        notes="",
+                        zip_bytes=b"zip-bytes",
+                        filename="board-v1.2.0.zip",
+                        new_tag=new_tag,
+                    )
+            self.assertIn("incomplete Forgejo Release was removed", str(caught.exception))
+            self.assertIn(("DELETE", "https://git.acme.test/api/v1/repos/org/board/releases/77"), calls)
+            tag_delete = ("DELETE", "https://git.acme.test/api/v1/repos/org/board/tags/v1.2.0")
+            if new_tag:
+                self.assertIn(tag_delete, calls)
+            else:
+                self.assertNotIn(tag_delete, calls)
+
+    def test_forgejo_structured_host_uses_api_prefix_and_custom_token(self) -> None:
+        config = json.dumps(
+            [
+                {
+                    "host": "git.acme.test",
+                    "kind": "forgejo",
+                    "api_root": "https://gateway.acme.test/fj/api/v1",
+                    "token_name": "ACME_FJ_TOKEN",
+                }
+            ]
+        )
+        calls: list[dict] = []
+
+        def request(method, url, **kwargs):  # noqa: ANN001
+            calls.append({"method": method, "url": url, "headers": kwargs["headers"]})
+            if method == "POST" and url.endswith("/releases"):
+                return _Response(201, {"id": 12})
+            return _Response(201, {})
+
+        with (
+            patch.object(forge.settings, "PRISM_FORGE_HOSTS", config),
+            patch.dict(os.environ, {"ACME_FJ_TOKEN": "fj-custom"}, clear=False),
+            patch.object(forge.requests, "request", side_effect=request),
+        ):
+            published = forge.publish_release(
+                repo_url="https://git.acme.test/org/board.git",
+                commit_sha="d" * 40,
+                tag="v3.0.0",
+                title="Board",
+                notes="",
+                zip_bytes=b"zip-fj",
+                filename="board-v3.0.0.zip",
+            )
+        self.assertEqual(published["url"], "https://git.acme.test/org/board/releases/tag/v3.0.0")
+        self.assertEqual(calls[0]["url"], "https://gateway.acme.test/fj/api/v1/repos/org/board/releases")
+        self.assertEqual(calls[0]["headers"]["Authorization"], "token fj-custom")
+        self.assertEqual(calls[1]["url"], "https://gateway.acme.test/fj/api/v1/repos/org/board/releases/12/assets")
+
+    def test_forgejo_refused_token_names_write_repository_scope(self) -> None:
+        with (
+            patch.object(forge.settings, "PRISM_FORGE_HOSTS", "git.acme.test=forgejo"),
+            patch.object(forge.settings, "FORGEJO_TOKEN", "fj-readonly"),
+            patch.object(
+                forge.requests,
+                "request",
+                return_value=_Response(403, {"message": "token lacks repository write scope"}),
+            ),
+        ):
+            with self.assertRaises(forge.ForgePublishError) as caught:
+                forge.publish_release(
+                    repo_url="https://git.acme.test/org/board.git",
+                    commit_sha="a" * 40,
+                    tag="v1.0.0",
+                    title="",
+                    notes="",
+                    zip_bytes=b"zip",
+                    filename="board-v1.0.0.zip",
+                )
+        self.assertEqual(caught.exception.status_code, 403)
+        self.assertIn("write:repository", str(caught.exception))
 
 
 class ForgeListTests(unittest.TestCase):
@@ -531,6 +719,50 @@ class ForgeListTests(unittest.TestCase):
             self.assertTrue(forge.tag_exists("https://gitlab.com/org/board.git", "v1.0.0"))
         self.assertIn("/repository/tags/v1.0.0", calls[0])
 
+    def test_forgejo_releases_and_tag_existence(self) -> None:
+        calls: list[tuple[str, str, dict | None]] = []
+
+        def request(method, url, **kwargs):  # noqa: ANN001
+            calls.append((method, url, kwargs.get("params")))
+            if url.endswith("/releases"):
+                return _Response(
+                    200,
+                    [
+                        {
+                            "tag_name": "v1.0.0",
+                            "published_at": "2026-02-03T00:00:00Z",
+                            "target_commitish": "e" * 40,
+                            "body": "Initial release\nDetails",
+                            "html_url": "https://git.acme.test/org/board/releases/tag/v1.0.0",
+                        }
+                    ],
+                )
+            if "/tags/v1.0.0" in url:
+                return _Response(200, {"name": "v1.0.0"})
+            return _Response(404, {"message": "Not Found"})
+
+        with (
+            patch.object(forge.settings, "PRISM_FORGE_HOSTS", "git.acme.test=forgejo"),
+            patch.object(forge.settings, "FORGEJO_TOKEN", "fjpat-example"),
+            patch.object(forge.requests, "request", side_effect=request),
+        ):
+            rows = forge.list_releases("https://git.acme.test/org/board.git", limit=5)
+            exists = forge.tag_exists("https://git.acme.test/org/board.git", "v1.0.0")
+            absent = forge.tag_exists("https://git.acme.test/org/board.git", "v9.9.9")
+        self.assertEqual(rows, [
+            {
+                "tag": "v1.0.0",
+                "date": "2026-02-03T00:00:00Z",
+                "commit_hash": "e" * 40,
+                "message": "Initial release",
+                "url": "https://git.acme.test/org/board/releases/tag/v1.0.0",
+            }
+        ])
+        self.assertEqual(calls[0], ("GET", "https://git.acme.test/api/v1/repos/org/board/releases", {"limit": 5, "page": 1}))
+        self.assertTrue(exists)
+        self.assertFalse(absent)
+        self.assertEqual(calls[1][1], "https://git.acme.test/api/v1/repos/org/board/tags/v1.0.0")
+
     def test_missing_tag_is_not_an_error(self) -> None:
         with (
             patch.object(forge.settings, "GITHUB_TOKEN", "ghp_example"),
@@ -560,9 +792,33 @@ class ForgeAdapterTests(unittest.TestCase):
         with (
             patch.object(forge.settings, "GITHUB_TOKEN", "ghp_example"),
             patch.object(forge.settings, "GITLAB_TOKEN", "glpat-example"),
+            patch.object(forge.settings, "PRISM_FORGE_HOSTS", "git.acme.test=forgejo"),
+            patch.object(forge.settings, "FORGEJO_TOKEN", "fjpat-example"),
         ):
             self.assertIsInstance(forge.forge_for("https://github.com/org/board.git"), forge.GitHubForge)
             self.assertIsInstance(forge.forge_for("https://gitlab.com/org/board.git"), forge.GitLabForge)
+            self.assertIsInstance(forge.forge_for("https://git.acme.test/org/board.git"), forge.ForgejoForge)
+
+    def test_forgejo_remove_release_and_tag(self) -> None:
+        calls: list[tuple[str, str]] = []
+
+        def request(method, url, **_kwargs):  # noqa: ANN001
+            calls.append((method, url))
+            return _Response(204)
+
+        with (
+            patch.object(forge.settings, "PRISM_FORGE_HOSTS", "git.acme.test=forgejo"),
+            patch.object(forge.settings, "FORGEJO_TOKEN", "fjpat-example"),
+            patch.object(forge.requests, "request", side_effect=request),
+        ):
+            forge.remove_release("https://git.acme.test/org/board.git", "v1.0.0", with_tag=True)
+        self.assertEqual(
+            calls,
+            [
+                ("DELETE", "https://git.acme.test/api/v1/repos/org/board/releases/tags/v1.0.0"),
+                ("DELETE", "https://git.acme.test/api/v1/repos/org/board/tags/v1.0.0"),
+            ],
+        )
 
     def test_github_remove_release_finds_the_release_by_tag_and_deletes_it(self) -> None:
         calls: list[tuple[str, str]] = []

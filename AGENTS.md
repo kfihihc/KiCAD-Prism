@@ -139,7 +139,7 @@ over each side's bundle or source tree) →
 `backend/app/api/release_studio.py` →
 `backend/app/services/release_studio_publish_service.py` (approve, package,
 forge, record) → `backend/app/services/forge_publish_service.py`
-(`GitHubForge` / `GitLabForge`) → `backend/app/services/release_studio_service.py`
+(`GitHubForge` / `GitLabForge` / `ForgejoForge`) → `backend/app/services/release_studio_service.py`
 (publish record)
 
 **View a fabrication package**

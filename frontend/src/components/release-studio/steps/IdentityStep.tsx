@@ -47,12 +47,12 @@ export function IdentityStep({
         }
         let cancelled = false;
         setChecking(true);
-        // Debounced: this reaches GitHub/GitLab through the backend, and firing
+        // Debounced: this reaches the forge through the backend, and firing
         // it per keystroke spent a round-trip on every prefix of the tag.
         const timer = window.setTimeout(() => {
             void api.tagExists(projectId, tag)
                 .then((exists) => {
-                    if (!cancelled) setTagError(exists ? `${tag} already exists on GitHub/GitLab.` : "");
+                    if (!cancelled) setTagError(exists ? `${tag} already exists on the forge.` : "");
                 })
                 .catch(() => {
                     if (!cancelled) setTagError("");
@@ -82,9 +82,9 @@ export function IdentityStep({
                     />
                     {malformed && (
                         <p className="text-sm text-destructive">
-                            GitHub and GitLab will not accept this tag. Start with a letter or
-                            digit and use only letters, digits, dots, underscores, and hyphens
-                            — no slashes.
+                            GitHub, GitLab, and Forgejo will not accept this tag. Start with a
+                            letter or digit and use only letters, digits, dots, underscores, and
+                            hyphens — no slashes.
                         </p>
                     )}
                     {!malformed && checking && <p className="text-xs text-muted-foreground">Checking whether this tag exists…</p>}

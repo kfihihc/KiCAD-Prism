@@ -274,9 +274,10 @@ issue trackers.
 
 ### Release Studio refuses to publish
 
-Check that `GITHUB_TOKEN` or `GITLAB_TOKEN` is set with write access, that the
-repository's remote is GitHub or a known GitLab host, and that the tag is not
-already used. Tags are never overwritten. See
+Check that `GITHUB_TOKEN`, `GITLAB_TOKEN`, or `FORGEJO_TOKEN` (or the host's
+configured `token_name`) is set with write access, that the repository's remote
+is GitHub, GitLab, or a host registered in `PRISM_FORGE_HOSTS`, and that the
+tag is not already used. Tags are never overwritten. See
 [Release Studio](/KiCAD-Prism/admin/configuration/#release-studio).
 
 ### A part cannot be placed in KiCad

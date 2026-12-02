@@ -60,7 +60,7 @@ Release Studio takes a committed revision through source, identity,
 manufacturing, build, outputs and publish. It builds fabrication and assembly
 files, PDF documents and manufacturer packs, shows the Gerbers in the browser,
 records DRC and ERC evidence with a designer and a QA sign-off, and publishes
-the approved package to GitHub or GitLab Releases.
+the approved package to GitHub, GitLab, or Forgejo Releases.
 
 ![Release Studio's outputs step with the Gerber viewer showing a copper layer](../../../assets/screenshots/release-studio.jpg)
 

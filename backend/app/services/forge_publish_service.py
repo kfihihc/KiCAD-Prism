@@ -1,4 +1,4 @@
-"""Publish a Release Studio dossier as a GitHub or GitLab Release asset.
+"""Publish a Release Studio dossier as a GitHub, GitLab, or Forgejo Release asset.
 
 Prism's workspace SSH key can clone; it cannot create forge Releases. This
 module uses the token environment variable selected by the resolved forge host,
@@ -56,7 +56,7 @@ class ForgeTarget:
 
 
 def describe_forge(repo_url: str | None) -> ForgeTarget:
-    """Resolve the imported remote to a GitHub or GitLab publish target."""
+    """Resolve the imported remote to a GitHub, GitLab, or Forgejo publish target."""
 
     if not repo_url or not str(repo_url).strip():
         raise ForgePublishError("This project has no imported Git remote to publish to.")
@@ -90,7 +90,7 @@ def dossier_tar_to_zip(dossier_bytes: bytes) -> bytes:
 
 
 def list_releases(repo_url: str | None, *, limit: int = 10) -> list[dict[str, str]]:
-    """Prior GitHub/GitLab Releases for the cover history table.
+    """Prior GitHub/GitLab/Forgejo Releases for the cover history table.
 
     Failures degrade to an empty list so a cover can still compose. The current
     unpublished release is prepended by the document engine, not here.
@@ -208,7 +208,11 @@ def forge_for(repo_url: str | None) -> Forge:
         return GitHubForge(target, _headers_for_target(target))
     if target.kind == "gitlab":
         return GitLabForge(target, _headers_for_target(target))
-    raise ForgePublishError("Publishing is only implemented for GitHub and GitLab remotes.")
+    if target.kind == "forgejo":
+        return ForgejoForge(target, _headers_for_target(target))
+    raise ForgePublishError(
+        "Publishing is only implemented for GitHub, GitLab, and Forgejo remotes."
+    )
 
 
 def release_zip_filename(project_name: str, tag: str) -> str:
@@ -233,17 +237,25 @@ def _target_from_parsed(parsed: ParsedRemote) -> ForgeTarget:
             api_root="",
             token_configured=False,
             token_hint=(
-                f"Publishing is only implemented for GitHub and GitLab remotes, not {parsed.host}."
+                f"Publishing is only implemented for GitHub, GitLab, and Forgejo remotes, not {parsed.host}."
             ),
         )
     token = _token_for_name(registered.token_name)
-    hint = (
-        f"Set {registered.token_name} with contents:write to create a GitHub Release. "
-        "The workspace SSH key can clone but cannot publish."
-        if registered.kind == "github"
-        else f"Set {registered.token_name} with api scope to create a GitLab Release. "
-        "The workspace SSH key can clone but cannot publish."
-    )
+    if registered.kind == "github":
+        hint = (
+            f"Set {registered.token_name} with contents:write to create a GitHub Release. "
+            "The workspace SSH key can clone but cannot publish."
+        )
+    elif registered.kind == "forgejo":
+        hint = (
+            f"Set {registered.token_name} with write:repository scope to create a Forgejo Release. "
+            "The workspace SSH key can clone but cannot publish."
+        )
+    else:
+        hint = (
+            f"Set {registered.token_name} with api scope to create a GitLab Release. "
+            "The workspace SSH key can clone but cannot publish."
+        )
     return ForgeTarget(
         kind=registered.kind,
         name=registered.display_name,
@@ -282,6 +294,14 @@ def _gitlab_headers(token: str | None = None) -> dict[str, str]:
     return {"PRIVATE-TOKEN": configured}
 
 
+def _forgejo_headers(token: str | None = None) -> dict[str, str]:
+    configured = _token_for_name("FORGEJO_TOKEN") if token is None else token
+    return {
+        "Authorization": f"token {configured}",
+        "Accept": "application/json",
+    }
+
+
 def _headers_for_target(target: ForgeTarget) -> dict[str, str]:
     registered = resolve_forge_host(target.host, settings.PRISM_FORGE_HOSTS)
     if registered is None:
@@ -289,6 +309,8 @@ def _headers_for_target(target: ForgeTarget) -> dict[str, str]:
     token = _token_for_name(registered.token_name)
     if registered.kind == "github":
         return _github_headers(token)
+    if registered.kind == "forgejo":
+        return _forgejo_headers(token)
     return _gitlab_headers(token)
 
 
@@ -327,6 +349,31 @@ def _gitlab_release_row(item: dict[str, Any]) -> dict[str, str]:
         "message": body.strip().splitlines()[0] if body.strip() else "",
         "url": url,
     }
+
+
+def _forgejo_release_row(item: dict[str, Any]) -> dict[str, str]:
+    commit = str(item.get("target_commitish") or "")
+    if len(commit) != 40:
+        commit = ""
+    body = str(item.get("body") or item.get("name") or "")
+    return {
+        "tag": str(item.get("tag_name") or ""),
+        "date": str(item.get("published_at") or item.get("created_at") or ""),
+        "commit_hash": commit,
+        "message": body.strip().splitlines()[0] if body.strip() else "",
+        "url": str(item.get("html_url") or ""),
+    }
+
+
+def _asset_content_type(asset_name: str) -> str:
+    lower = asset_name.casefold()
+    if lower.endswith(".zip"):
+        return "application/zip"
+    if lower.endswith(".pdf"):
+        return "application/pdf"
+    if lower.endswith(".csv"):
+        return "text/csv"
+    return "application/octet-stream"
 
 
 @dataclass(frozen=True)
@@ -549,6 +596,135 @@ class GitLabForge:
             )
 
 
+@dataclass(frozen=True)
+class ForgejoForge:
+    target: ForgeTarget
+    headers: Mapping[str, str]
+
+    @property
+    def _repo(self) -> str:
+        owner_repo = "/".join(quote(part, safe="") for part in self.target.owner_repo.split("/"))
+        return f"{self.target.api_root}/repos/{owner_repo}"
+
+    def releases(self, *, limit: int = 10) -> list[dict[str, str]]:
+        payload = _request(
+            "GET",
+            f"{self._repo}/releases",
+            headers=dict(self.headers),
+            forge="Forgejo",
+            params={"limit": max(1, min(limit, 30)), "page": 1},
+        )
+        rows = payload if isinstance(payload, list) else []
+        return [_forgejo_release_row(item) for item in rows if isinstance(item, dict)][:limit]
+
+    def tag_exists(self, tag: str) -> bool:
+        try:
+            _request(
+                "GET",
+                f"{self._repo}/tags/{quote(tag, safe='')}",
+                headers=dict(self.headers),
+                forge="Forgejo",
+            )
+        except ForgePublishError as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+        return True
+
+    def create_release(
+        self,
+        *,
+        commit_sha: str,
+        tag: str,
+        notes: str,
+        assets: Sequence[tuple[str, bytes]],
+        new_tag: bool = False,
+    ) -> dict[str, str]:
+        headers = dict(self.headers)
+        created = _request(
+            "POST",
+            f"{self._repo}/releases",
+            headers=headers,
+            json_body={
+                "tag_name": tag,
+                "target_commitish": commit_sha,
+                "name": tag,
+                "body": notes,
+                "draft": False,
+                "prerelease": False,
+            },
+            forge="Forgejo",
+        )
+        release_id = created.get("id")
+        try:
+            if not release_id:
+                raise ForgePublishError("Forgejo created the release but returned no release ID.")
+            for asset_name, payload in assets:
+                _request(
+                    "POST",
+                    f"{self._repo}/releases/{release_id}/assets",
+                    headers=headers,
+                    params={"name": asset_name},
+                    files={"attachment": (asset_name, payload, _asset_content_type(asset_name))},
+                    forge="Forgejo",
+                )
+        except ForgePublishError as exc:
+            self._delete(release_id)
+            if new_tag:
+                self._delete_tag(tag)
+            raise ForgePublishError(
+                f"{exc} The incomplete Forgejo Release was removed; publish again.",
+                status_code=exc.status_code,
+            ) from exc
+        html_url = str(created.get("html_url") or "")
+        if not html_url:
+            html_url = f"https://{self.target.host}/{self.target.owner_repo}/releases/tag/{quote(tag)}"
+        return {"url": html_url, "tag": tag, "forge": "forgejo"}
+
+    def remove_release(self, tag: str, *, with_tag: bool = False) -> None:
+        _request(
+            "DELETE",
+            f"{self._repo}/releases/tags/{quote(tag, safe='')}",
+            headers=dict(self.headers),
+            forge="Forgejo",
+        )
+        if with_tag:
+            _request(
+                "DELETE",
+                f"{self._repo}/tags/{quote(tag, safe='')}",
+                headers=dict(self.headers),
+                forge="Forgejo",
+            )
+
+    def _delete_tag(self, tag: str) -> None:
+        """Best-effort removal of a tag Prism's Release created."""
+
+        try:
+            _request(
+                "DELETE",
+                f"{self._repo}/tags/{quote(tag, safe='')}",
+                headers=dict(self.headers),
+                forge="Forgejo",
+            )
+        except ForgePublishError:
+            return
+
+    def _delete(self, release_id: Any) -> None:
+        """Best-effort removal of a Release Prism created."""
+
+        if not release_id:
+            return
+        try:
+            _request(
+                "DELETE",
+                f"{self._repo}/releases/{release_id}",
+                headers=dict(self.headers),
+                forge="Forgejo",
+            )
+        except ForgePublishError:
+            return
+
+
 def _request(
     method: str,
     url: str,
@@ -557,6 +733,7 @@ def _request(
     forge: str,
     json_body: dict[str, Any] | None = None,
     data: bytes | None = None,
+    files: Mapping[str, Any] | None = None,
     params: dict[str, Any] | None = None,
 ) -> Any:
     try:
@@ -566,6 +743,7 @@ def _request(
             headers=headers,
             json=json_body,
             data=data,
+            files=files,
             params=params,
             timeout=60,
             allow_redirects=False,
@@ -575,9 +753,16 @@ def _request(
     if response.status_code == 404:
         raise ForgePublishError(f"{forge} has no such release.", status_code=404)
     if response.status_code in {401, 403}:
+        scope = (
+            "contents:write"
+            if forge == "GitHub"
+            else "write:repository scope"
+            if forge == "Forgejo"
+            else "api scope"
+        )
         raise ForgePublishError(
             f"{forge} refused the token. Publishing needs write access "
-            f"({'contents:write' if forge == 'GitHub' else 'api scope'}), not clone-only.",
+            f"({scope}), not clone-only.",
             status_code=403,
         )
     if 300 <= response.status_code < 400:
@@ -639,4 +824,6 @@ def _sensitive_header_values(headers: Mapping[str, str]) -> tuple[str, ...]:
         values.append(candidate)
         if candidate.casefold().startswith("bearer "):
             values.append(candidate[7:])
+        elif candidate.casefold().startswith("token "):
+            values.append(candidate[6:])
     return tuple(values)

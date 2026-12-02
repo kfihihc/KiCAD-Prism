@@ -421,7 +421,7 @@ def _cover_revision_history(
     candidate: Mapping[str, Any],
     repo_root: Path | None,
 ) -> list[dict[str, Any]]:
-    """This release first, then prior GitHub/GitLab Releases. API failure → current only."""
+    """This release first, then prior GitHub/GitLab/Forgejo Releases. API failure → current only."""
 
     from app.services import forge_publish_service as forge
 

@@ -382,7 +382,11 @@ class ReleasePublisher:
             )
         forge_publish.require_tag(tag)
         if self.tag_taken(project, tag):
-            raise errors.Conflict(f"{tag} already exists on GitHub/GitLab.")
+            try:
+                forge_name = self._forge(project).target.name or "the forge"
+            except forge_publish.ForgePublishError:
+                forge_name = "the forge"
+            raise errors.Conflict(f"{tag} already exists on {forge_name}.")
 
     # -- approve --------------------------------------------------------
 

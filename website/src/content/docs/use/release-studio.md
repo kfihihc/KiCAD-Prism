@@ -1,13 +1,13 @@
 ---
 title: Release a board with Release Studio
-description: Build manufacturing documents from a KiCad revision, get designer and QA sign-off, and publish the release to GitHub or GitLab.
+description: Build manufacturing documents from a KiCad revision, get designer and QA sign-off, and publish the release to GitHub, GitLab, or Forgejo.
 sidebar:
   order: 7
 ---
 
 Release Studio turns one revision of a KiCad project into a set of
 manufacturing documents, gets a designer and a QA reviewer to sign it off, and
-publishes it as a GitHub or GitLab Release with the files attached.
+publishes it as a GitHub, GitLab, or Forgejo Release with the files attached.
 
 The release tag is the drawing revision. You choose it before the build, so
 every PDF carries it.
@@ -19,13 +19,13 @@ every PDF carries it.
 - **Roles.** A designer or admin starts a release. A designer, QA reviewer or
   admin signs off and publishes. A viewer can open Release Studio and inspect
   past runs.
-- **Forge token.** Publishing needs a GitHub or GitLab token on the server
-  with permission to create releases. Prism's SSH key can clone the
+- **Forge token.** Publishing needs a GitHub, GitLab, or Forgejo token on the
+  server with permission to create releases. Prism's SSH key can clone the
   repository but cannot create a release. If the token is missing, the
   **Publish** stage says which one to set; ask your administrator to set it as
   described in [Configuration](/KiCAD-Prism/admin/configuration/).
-- **Remote.** The project must be imported from a GitHub or GitLab remote.
-  Prism does not publish releases to other forges.
+- **Remote.** The project must be imported from a GitHub, GitLab, or configured
+  Forgejo remote. Prism does not publish releases to other forges.
 
 ## Start a release
 
@@ -55,18 +55,19 @@ you pick. A remembered variant that the new commit no longer has falls back to
 ### Identity
 
 1. Enter the **Tag**, for example `v1.0.0`. It is printed as the drawing
-   revision and becomes the name of the GitHub or GitLab Release. Start it
-   with a letter or digit and use only letters, digits, dots, underscores and
-   hyphens.
+   revision and becomes the name of the GitHub, GitLab, or Forgejo Release.
+   Start it with a letter or digit and use only letters, digits, dots,
+   underscores and hyphens.
 2. Enter the **Document Name**. It is printed as DOCUMENT in the cover title
    block.
 3. Pick the **Date** printed on the cover.
 4. Optionally, add **Release notes**.
 5. Select **Continue**.
 
-Prism checks whether the tag already exists on GitHub or GitLab. If it does,
-you cannot continue: tags are never overwritten. If Prism cannot reach the
-forge, you can continue, and a clash stops the release at **Publish** instead.
+Prism checks whether the tag already exists on GitHub, GitLab, or Forgejo. If
+it does, you cannot continue: tags are never overwritten. If Prism cannot reach
+the forge, you can continue, and a clash stops the release at **Publish**
+instead.
 
 ### Manufacturing
 
@@ -173,16 +174,16 @@ admin, can withdraw.
 2. Check the **Tag**, **Document Name**, **Date** and **Notes**. You cannot
    edit them here.
 3. If the build lists unpinned 3D models, tick the acknowledgement again.
-4. Press and hold **Hold to publish to GitHub** (or **GitLab**) until it
-   completes.
+4. Press and hold **Hold to publish to GitHub** (or **GitLab** / **Forgejo**)
+   until it completes.
 
 Prism creates a Release named after the tag on the build's commit, and
 attaches the release as `<project>-<tag>.zip` plus each selected manufacturer
 pack. The Publish stage then links to the Release.
 
-If someone deletes the Release on GitHub or GitLab later, Release Studio shows
-the release as missing there. Prism keeps its own record of the publish and
-does not recreate the Release.
+If someone deletes the Release on GitHub, GitLab, or Forgejo later, Release
+Studio shows the release as missing there. Prism keeps its own record of the
+publish and does not recreate the Release.
 
 ## Find an earlier run
 
@@ -208,8 +209,8 @@ name and revision.
 | BOM | The BOM from your chosen preset, as a CSV and a typeset PDF |
 
 The cover's revision history lists this release first, then the earlier
-GitHub or GitLab Releases of the repository. If Prism cannot reach the forge,
-it shows only this release.
+GitHub, GitLab, or Forgejo Releases of the repository. If Prism cannot reach
+the forge, it shows only this release.
 
 The JLCPCB pack keeps its own BOM in JLCPCB's format, separate from the
 release BOM.

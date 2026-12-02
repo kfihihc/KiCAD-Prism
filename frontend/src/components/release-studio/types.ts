@@ -182,7 +182,7 @@ export type ReleaseManufacturing = {
 };
 
 export type ForgeTarget = {
-    kind: "github" | "gitlab" | "unsupported";
+    kind: "github" | "gitlab" | "forgejo" | "unsupported";
     name: string;
     host: string;
     owner_repo: string;

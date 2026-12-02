@@ -775,6 +775,57 @@ describe("ReleaseStudioPanel", () => {
         expect(await screen.findByRole("link", { name: /github.com\/org\/repo\/releases\/tag\/v1/i })).toBeTruthy();
     });
 
+    it("publishes a successful build as a Forgejo Release", async () => {
+        vi.mocked(api.getBuild).mockResolvedValue({
+            ...detail,
+            forge: {
+                kind: "forgejo",
+                name: "Forgejo",
+                host: "git.acme.test",
+                owner_repo: "org/repo",
+                token_configured: true,
+                token_hint: "",
+            },
+            vendor_readiness: [{ vendor_id: "jlcpcb", ready: true, missing_requirements: [] }],
+            approvals: {
+                ...detail.approvals!,
+                both_approved: true,
+                can_publish: true,
+                blocked_reason: "",
+            },
+        });
+        vi.mocked(api.publishBuild).mockResolvedValueOnce({
+            release: { url: "https://git.acme.test/org/repo/releases/tag/v1.0.0", tag: "v1.0.0", forge: "forgejo" },
+            filename: "board-v1.0.0.zip",
+        });
+        renderPanel(<ReleaseStudioPanel projectId="p1" canMutate />);
+        await openOutputs();
+        fireEvent.click(screen.getByRole("button", { name: /^Continue$/i }));
+        expect(screen.getByText("git.acme.test/org/repo")).toBeTruthy();
+        const publish = screen.getByRole("button", { name: /Hold to publish to Forgejo/i });
+        let now = 0;
+        let frames: FrameRequestCallback[] = [];
+        vi.spyOn(performance, "now").mockImplementation(() => now);
+        vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+            frames.push(callback);
+            return frames.length;
+        });
+        vi.stubGlobal("cancelAnimationFrame", () => {
+            frames = [];
+        });
+        act(() => {
+            publish.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+        });
+        now = 1000;
+        act(() => {
+            const pending = frames;
+            frames = [];
+            pending.forEach((callback) => callback(now));
+        });
+        await waitFor(() => expect(vi.mocked(api.publishBuild)).toHaveBeenCalled());
+        expect(await screen.findByRole("link", { name: /git\.acme\.test\/org\/repo\/releases\/tag\/v1\.0\.0/i })).toBeTruthy();
+    });
+
     it("needs the unpinned 3D models acknowledged before publishing", async () => {
         const key = "board.kicad_pcb::$(MODELS)/part.step";
         const approvedDetail = {

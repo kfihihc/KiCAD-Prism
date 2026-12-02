@@ -75,7 +75,7 @@ export const ROLE_AUTHORITIES: readonly RoleAuthority[] = [
   {
     key: "publish_project_releases",
     category: "Project releases",
-    label: "Publish to GitHub or GitLab",
+    label: "Publish to GitHub, GitLab, or Forgejo",
     description: "Create the forge Release after both sign-offs, clear DRC/ERC errors, and ready vendor packs.",
     roles: AUTHORITY_ROLES.publish_project_releases,
   },

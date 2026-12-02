@@ -1,7 +1,8 @@
 """Explicit forge-host registry for Release publishing.
 
 Hosts are never inferred from name substrings. github.com and gitlab.com are
-always registered; additional GitLab hosts must be listed in PRISM_FORGE_HOSTS.
+always registered; additional GitLab and Forgejo hosts must be listed in
+PRISM_FORGE_HOSTS.
 """
 
 from __future__ import annotations
@@ -12,7 +13,12 @@ from dataclasses import dataclass
 from typing import Literal, Mapping
 from urllib.parse import urlsplit
 
-ForgeKind = Literal["github", "gitlab"]
+ForgeKind = Literal["github", "gitlab", "forgejo"]
+
+_EXTRA_HOST_DEFAULTS: dict[ForgeKind, tuple[str, str, str]] = {
+    "gitlab": ("/api/v4", "GITLAB_TOKEN", "GitLab"),
+    "forgejo": ("/api/v1", "FORGEJO_TOKEN", "Forgejo"),
+}
 
 _HOST_RE = re.compile(
     r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -60,13 +66,16 @@ def default_forge_hosts() -> dict[str, ForgeHost]:
 def parse_forge_hosts(raw: str) -> dict[str, ForgeHost]:
     """Return built-in hosts plus validated configured forge hosts.
 
-    The original comma-separated ``host=gitlab`` form remains supported. A
-    JSON array can provide per-host API roots and token environment-variable
-    names, for example::
+    The original comma-separated ``host=gitlab`` and ``host=forgejo`` forms
+    are supported. A JSON array can provide per-host API roots and token
+    environment-variable names, for example::
 
         [{"host":"git.acme.test","kind":"gitlab",
           "api_root":"https://git.acme.test/api/v4",
-          "token_name":"ACME_GITLAB_TOKEN"}]
+          "token_name":"ACME_GITLAB_TOKEN"},
+         {"host":"forgejo.acme.test","kind":"forgejo",
+          "api_root":"https://forgejo.acme.test/api/v1",
+          "token_name":"ACME_FORGEJO_TOKEN"}]
     """
 
     hosts = default_forge_hosts()
@@ -89,16 +98,17 @@ def parse_forge_hosts(raw: str) -> dict[str, ForgeHost]:
         for index, part in enumerate(_split_pairs(candidate), start=1):
             if _PAIR_RE.match(part) is None:
                 raise ForgeHostConfigError(
-                    f"PRISM_FORGE_HOSTS entry {index} must be host=gitlab"
+                    f"PRISM_FORGE_HOSTS entry {index} must be host=gitlab or host=forgejo"
                 )
 
     for index, entry in enumerate(entries, start=1):
         host = _require_host(entry.get("host"), index=index)
-        _require_kind(entry.get("kind"), index=index)
+        kind = _require_kind(entry.get("kind"), index=index)
         if host in hosts:
             raise ForgeHostConfigError(
                 f"PRISM_FORGE_HOSTS cannot redefine {host}; built-in hosts stay as they are"
             )
+        default_api_path, default_token_name, display_name = _EXTRA_HOST_DEFAULTS[kind]
         api_root = entry.get("api_root")
         token_name = entry.get("token_name")
         if structured and (api_root is None or token_name is None):
@@ -106,19 +116,19 @@ def parse_forge_hosts(raw: str) -> dict[str, ForgeHost]:
                 f"PRISM_FORGE_HOSTS entry {index} must define api_root and token_name"
             )
         if api_root is None:
-            api_root = f"https://{host}/api/v4"
+            api_root = f"https://{host}{default_api_path}"
         else:
             api_root = _require_api_root(api_root, index=index)
         if token_name is None:
-            token_name = "GITLAB_TOKEN"
+            token_name = default_token_name
         else:
             token_name = _require_token_name(token_name, index=index)
         hosts[host] = ForgeHost(
             host=host,
-            kind="gitlab",
+            kind=kind,
             api_root=api_root,
             token_name=token_name,
-            display_name="GitLab",
+            display_name=display_name,
         )
     return hosts
 
@@ -196,11 +206,11 @@ def _require_host(value: object, *, index: int | None = None) -> str:
 
 def _require_kind(value: object, *, index: int | None = None) -> ForgeKind:
     kind = value.strip().casefold() if isinstance(value, str) else ""
-    if kind != "gitlab":
+    if kind not in _EXTRA_HOST_DEFAULTS:
         raise ForgeHostConfigError(
-            "PRISM_FORGE_HOSTS kinds must be gitlab"
+            "PRISM_FORGE_HOSTS kinds must be gitlab or forgejo"
         )
-    return "gitlab"
+    return kind  # type: ignore[return-value]
 
 
 def _require_api_root(value: object, *, index: int | None = None) -> str:
